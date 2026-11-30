@@ -240,6 +240,15 @@ public final class MCPServer: @unchecked Sendable {
 		return s
 	}
 
+	private func strings(_ a: [String: JSONValue], _ key: String) throws -> [String] {
+		guard let v = a[key], v != .null else { return [] }
+		guard case .array(let items) = v else { throw ArgError(message: "argument '\(key)' must be an array of strings") }
+		return try items.map { item in
+			guard let s = item.stringValue else { throw ArgError(message: "argument '\(key)' must be an array of strings") }
+			return s
+		}
+	}
+
 	private func callTool(_ name: String, _ a: [String: JSONValue]) -> ToolOutput {
 		do {
 			switch name {
@@ -269,6 +278,12 @@ public final class MCPServer: @unchecked Sendable {
 
 	private func leaseMac(_ a: [String: JSONValue]) throws -> ToolOutput {
 		let folder = try str(a, "folder").map { absolutePath($0, cwd: cwd) }
+		let forwards: [Forward]
+		do {
+			forwards = Forward.unique(try strings(a, "forward").map { try Forward.parse($0) })
+		} catch let e as ForwardError {
+			throw ArgError(message: e.description)
+		}
 		let req = LeaseRequest(folder: folder, cache: try str(a, "cache"), waitS: leaseWaitS, name: try str(a, "name"), idleS: MCPServer.idleSeconds)
 		let lease: Lease
 		do {
@@ -279,19 +294,24 @@ public final class MCPServer: @unchecked Sendable {
 			)
 		}
 		do {
+			if !forwards.isEmpty { try local.saveForwards(forwards, for: lease.id) }
 			try local.saveLease(lease, bay: client.target)
 		} catch {
 			try? client.release(lease.id)
+			local.removeLease(lease.id)
 			throw error
 		}
 		track(lease)
-		let text = "\(lease.id) ready. Run commands with run(lease: \"\(lease.id)\", …). Work in \(leaseFolderPath)."
-		return ToolOutput(
-			text: text,
-			structured: [
-				"lease": .string(lease.id), "host": .string(lease.ssh.host),
-				"ssh_config_path": .string(local.sshConfig),
-			])
+		var text = "\(lease.id) ready. Run commands with run(lease: \"\(lease.id)\", …). Work in \(leaseFolderPath)."
+		if !forwards.isEmpty {
+			text += " Forwards, reachable at localhost:<port> in the VM while a command runs: \(forwards.map(\.spec).joined(separator: ", "))."
+		}
+		var structured: [String: JSONValue] = [
+			"lease": .string(lease.id), "host": .string(lease.ssh.host),
+			"ssh_config_path": .string(local.sshConfig),
+		]
+		if !forwards.isEmpty { structured["forwards"] = .array(forwards.map { .string($0.spec) }) }
+		return ToolOutput(text: text, structured: structured)
 	}
 
 	/// The tracked host for `id`, after checking with the bay that the lease still exists.
@@ -366,7 +386,8 @@ public final class MCPServer: @unchecked Sendable {
 	private func copy(_ id: String, local localPath: String, remote: String, toRemote: Bool) throws -> ToolOutput {
 		let host = try liveHost(id)
 		let target = "\(host):\(remote)"
-		let argv = ["scp"] + sshOptions(id) + ["-r"] + (toRemote ? [localPath, target] : [target, localPath])
+		// A copy needs no forwards, and must not fail or warn when a `run` already holds their port.
+		let argv = ["scp"] + sshOptions(id) + ["-o", "ClearAllForwardings=yes", "-r"] + (toRemote ? [localPath, target] : [target, localPath])
 		let r = runner.run(argv: argv, timeout: MCPServer.copyTimeout)
 		let ok = r.exitCode == 0 && !r.timedOut
 		var text =

@@ -56,7 +56,16 @@ func leaseCommand(_ ctx: CLIContext, _ p: ParsedArgs) throws -> Int32 {
 		return 1
 	}
 	let local = LocalState(home: ctx.home)
+	let forwards: [Forward]
 	do {
+		forwards = Forward.unique(try (p.all["forward"] ?? []).map { try Forward.parse($0) })
+	} catch let e as ForwardError {
+		// The lease was made to answer with one usage error; give it back rather than hold it idle.
+		try? ctx.client.release(lease.id)
+		throw UsageError(message: e.description)
+	}
+	do {
+		if !forwards.isEmpty { try local.saveForwards(forwards, for: lease.id) }
 		try local.saveLease(lease, bay: ctx.target)
 	} catch {
 		// Without its key nobody can use the lease; give the capsule back instead of holding it idle.
@@ -67,10 +76,61 @@ func leaseCommand(_ ctx: CLIContext, _ p: ParsedArgs) throws -> Int32 {
 	if p.flag("json") {
 		try printJSON(ctx, lease)
 	} else {
-		ctx.say("\(lease.id) ready: ssh \(lease.ssh.host)")
+		var line = "\(lease.id) ready: ssh \(lease.ssh.host)"
+		if !forwards.isEmpty { line += " (forward \(forwards.map(\.spec).joined(separator: ", ")))" }
+		ctx.say(line)
 	}
 	if !local.userConfigIncludesCryo { ctx.warn(hintLine) }
 	return 0
+}
+
+// MARK: forward
+
+func forwardCommand(_ ctx: CLIContext, _ p: ParsedArgs) throws -> Int32 {
+	let id = try requireID(p)
+	let local = LocalState(home: ctx.home)
+	if p.flag("list") {
+		if p.values["remove"] != nil { throw UsageError(message: "--list and --remove are exclusive") }
+		if p.positionals.count > 1 { throw UsageError(message: "unexpected argument '\(p.positionals[1])'") }
+		for f in local.forwards(of: id) { ctx.say(f.spec) }
+		return 0
+	}
+	if let spec = p.values["remove"] {
+		if p.positionals.count > 1 { throw UsageError(message: "unexpected argument '\(p.positionals[1])'") }
+		let target: Forward
+		do {
+			target = try Forward.parse(spec)
+		} catch let e as ForwardError {
+			throw UsageError(message: e.description)
+		}
+		var forwards = local.forwards(of: id)
+		guard let i = forwards.firstIndex(of: target) else { throw UsageError(message: "\(id) has no forward '\(target.spec)'") }
+		forwards.remove(at: i)
+		try local.saveForwards(forwards, for: id)
+		ctx.say("removed forward \(target.spec) from \(id)")
+		return 0
+	}
+	var added: [Forward] = []
+	for spec in p.positionals.dropFirst() {
+		do {
+			added.append(try Forward.parse(spec))
+		} catch let e as ForwardError {
+			throw UsageError(message: e.description)
+		}
+	}
+	if local.host(for: id) == nil {
+		let lease = try ctx.client.lease(id)
+		try local.saveLease(lease, bay: ctx.target)
+	}
+	var forwards = local.forwards(of: id)
+	for f in added where !forwards.contains(f) { forwards.append(f) }
+	forwards = Forward.unique(forwards)
+	guard !forwards.isEmpty else {
+		throw UsageError(message: "\(id) has no forwards; add one, for example `cryo forward \(id) 8000`")
+	}
+	if !added.isEmpty { try local.saveForwards(forwards, for: id) }
+	let host = local.host(for: id) ?? id
+	return ctx.exec(["ssh", "-N", "-o", "ExitOnForwardFailure=yes", "-F", local.sshConfig, host])
 }
 
 // MARK: release

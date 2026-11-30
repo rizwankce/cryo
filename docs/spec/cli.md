@@ -15,12 +15,13 @@ One Swift codebase shared with the bay (API types shared).
 ## Commands
 
 ```
-cryo lease [--folder PATH] [--cache NAME] [--name NAME] [--wait SECONDS] [--idle 60m] [--json]
+cryo lease [--folder PATH] [--cache NAME] [--name NAME] [--wait SECONDS] [--idle 60m] [--forward SPEC]... [--json]
      → "L81 ready: ssh cryo-L81"       (writes ~/.cryo/keys/L81, ~/.cryo/known_hosts/L81 and its entry in ~/.cryo/ssh_config)
 cryo release <id> [--save-cache]
 cryo ls [--json]                        leases on this bay
 cryo status [--json]                    bay, health, capsules, queue
 cryo ssh <id> [command...]              run a command, open a shell, or act as the ProxyCommand
+cryo forward <id> [SPEC]... [--list | --remove SPEC]   reverse-forward a local service into the lease
 cryo setup [--yes]                      adds `Include ~/.cryo/ssh_config` to ~/.ssh/config (asks first)
 cryo mcp                                MCP server over stdio
 cryo version                            also --version
@@ -52,10 +53,14 @@ cryo ci …                               runs cryo-ci, a separate program: GitH
 
 - **`lease`:** `--wait` and `--idle` are sent only when given, so the bay's `wait_default_s` and
   `idle_timeout_s` apply otherwise ([bay.md](bay.md) "Config"). `--idle` takes `90s`, `60m`, `2h`
-  or bare minutes. If the key can't be saved locally, the lease is released again.
+  or bare minutes. If the key can't be saved locally, the lease is released again. `--forward`
+  (repeatable) stores reverse forwards for the lease (below).
 - **`ssh`:** with a command, always runs it over `ssh -F ~/.cryo/ssh_config` (agents' shells have
   no terminal either). Without one: a shell when stdin is a terminal, otherwise the ProxyCommand
   (stdin/stdout piped to the capsule's sshd through `/v1/leases/{id}/connect`).
+- **`forward`:** adds reverse forwards to an existing lease (fetching and saving it locally if
+  needed) and holds them open with a foreground `ssh -N` until Ctrl-C; `--list` and `--remove` only
+  edit the stored set. See "Reaching a local service".
 - **`ls`:** forgets local keys, known_hosts and ssh_config blocks only for leases of the bay it
   listed (`~/.cryo/lease-bays/<id>` records each lease's bay) that the bay no longer has.
 - **`status`:** against a deck it also lists each bay (name, online or offline, capsule counts,
@@ -103,11 +108,30 @@ Activity keeps a lease alive: a renew call **or** an open `cryo ssh` connection.
 idle timeout: 5 min for MCP, 60 min by default for the CLI (`--idle`), always capped at 24 h. An
 open SSH session never expires mid-work. (Refines the renewal rule in [bay.md](bay.md).)
 
+## Reaching a local service
+
+A lease can reach a backend on the machine holding its SSH connection (a Docker stack on
+`localhost:8000`) with a reverse forward: the VM's `localhost:<port>` tunnels back over the
+lease's own SSH, so the firewall stays closed.
+
+```
+cryo lease --forward 8000 --forward 9000:db.local:5432   # or add later: cryo forward L81 8000
+cryo forward L81 [--list | --remove 8000]               # hold them with `ssh -N` until Ctrl-C
+```
+
+A spec is `PORT` or `REMOTE_PORT:HOST:PORT`; ports are 1–65535 and the host has no spaces or `:`
+(no IPv6 in v1). Forwards live in `~/.cryo/forwards/<id>` and as `RemoteForward` lines in the
+lease's ssh_config block, so `ssh cryo-<id>`, `cryo ssh` and MCP `run` get them: up while that
+connection runs, gone when it ends. `copy_*` passes `ClearAllForwardings=yes`, since a copy needs
+none. A foreground `cryo forward` keeps the lease alive like an open `cryo ssh` (the maximum length
+still applies). The guest sshd must allow TCP forwarding (`AllowTcpForwarding`, the default) and
+listens on loopback only (`GatewayPorts off`, [image.md](image.md)).
+
 ## MCP tools
 
 | Tool | Does |
 |---|---|
-| `lease_mac(folder?, cache?, name?)` | Lease a capsule; returns id and SSH host |
+| `lease_mac(folder?, cache?, name?, forward?)` | Lease a capsule; returns id and SSH host; `forward` is an array of specs |
 | `run(lease, command, timeout?)` | Run a command over SSH (timeout default 600 s, max 3600); returns exit code and output (each stream's tail, ~100 KB) |
 | `copy_in(lease, local, remote)` / `copy_out(lease, remote, local)` | Copy files or folders over SSH |
 | `release_mac(lease, save_cache?)` | Release |
@@ -116,10 +140,12 @@ open SSH session never expires mid-work. (Refines the renewal rule in [bay.md](b
 The MCP server renews its own leases every minute and releases them when it exits.
 `lease_mac` waits at most 30 s for a free capsule, then fails with a "call again" message:
 clients give up on a call after about a minute, so a longer wait would win a lease the agent no
-longer knows about. Requests are handled one at a time, but a tool call runs on its own thread, so
-`ping` is answered meanwhile and a stop signal or EOF on stdin interrupts it. A `run` that times
-out also kills the command's process group in the capsule. Protocol versions 2025-11-25,
-2025-06-18 and 2025-03-26; a client asking for another (or none) gets 2025-11-25.
+longer knows about. A `forward` given to `lease_mac` is written into the lease's ssh_config block,
+so `run` and `copy_*` reach it while they connect. Requests are handled one at a time, but a tool
+call runs on its own thread, so `ping` is answered meanwhile and a stop signal or EOF on stdin
+interrupts it. A `run` that times out also kills the command's process group in the capsule.
+Protocol versions 2025-11-25, 2025-06-18 and 2025-03-26; a client asking for another (or none)
+gets 2025-11-25.
 
 Register it with an agent: Claude Code `claude mcp add cryo -- cryo mcp`; other clients
 
