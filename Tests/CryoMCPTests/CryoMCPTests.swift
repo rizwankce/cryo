@@ -195,6 +195,20 @@ final class Env: @unchecked Sendable {
 		#expect(e.bay.leases.isEmpty)  // listing needs no bay call
 	}
 
+	@Test func leaseMacSchemaHasAForwardArray() throws {
+		let e = try Env()
+		let r = try e.rpc("tools/list")
+		guard case .array(let tools) = try #require(r["result"]?.objectValue?["tools"]) else {
+			Issue.record("tools is not an array")
+			return
+		}
+		let lease = try #require(tools.first { $0.objectValue?["name"]?.stringValue == "lease_mac" })
+		let props = try #require(lease.objectValue?["inputSchema"]?.objectValue?["properties"]?.objectValue)
+		let forward = try #require(props["forward"]?.objectValue)
+		#expect(forward["type"]?.stringValue == "array")
+		#expect(forward["items"]?.objectValue?["type"]?.stringValue == "string")
+	}
+
 	@Test func unknownMethodAndParseError() throws {
 		let e = try Env()
 		let r = try e.rpc("resources/list")
@@ -243,6 +257,26 @@ final class Env: @unchecked Sendable {
 		#expect(fileMode(e.path(".cryo/keys/L1")) == 0o600)
 		#expect(blockIDs(readTextFile(e.path(".cryo/ssh_config")) ?? "") == ["L1"])
 		#expect(e.server.trackedLeases == ["L1"])
+	}
+
+	@Test func leaseMacStoresForwards() throws {
+		let e = try Env()
+		let r = try e.call("lease_mac", ["forward": .array([.string("8000"), .string("9000:db.local:5432")])])
+		#expect(!r.isError)
+		#expect(r.text.contains("localhost:<port>"))
+		#expect(r.structured["forwards"] == .array([.string("8000"), .string("9000:db.local:5432")]))
+		let cfg = try #require(readTextFile(e.path(".cryo/ssh_config")))
+		#expect(cfg.contains("RemoteForward 8000 localhost:8000\n"))
+		#expect(cfg.contains("RemoteForward 9000 db.local:5432\n"))
+		#expect(readTextFile(e.path(".cryo/forwards/L1")) == "8000\n9000:db.local:5432\n")
+	}
+
+	@Test func leaseMacRejectsABadForwardWithoutLeasing() throws {
+		let e = try Env()
+		let r = try e.call("lease_mac", ["forward": .array([.string("70000")])])
+		#expect(r.isError)
+		#expect(r.text.contains("70000"))
+		#expect(e.bay.leases.isEmpty)
 	}
 
 	@Test func leaseMacGivesUpOnAFullBayAndCanRetry() throws {
@@ -326,7 +360,10 @@ final class Env: @unchecked Sendable {
 	@Test func copyInAndOut() throws {
 		let e = try Env()
 		let id = try e.lease()
-		let opts = ["-F", e.path(".cryo/ssh_config"), "-o", "BatchMode=yes", "-o", "LogLevel=ERROR", "-o", "ProxyCommand=/opt/cryo/bin/cryo ssh L1", "-r"]
+		let opts = [
+			"-F", e.path(".cryo/ssh_config"), "-o", "BatchMode=yes", "-o", "LogLevel=ERROR", "-o", "ProxyCommand=/opt/cryo/bin/cryo ssh L1",
+			"-o", "ClearAllForwardings=yes", "-r",
+		]
 		let a = try e.call("copy_in", ["lease": .string(id), "local": .string("/tmp/src"), "remote": .string("/Volumes/My Shared Files/src")])
 		#expect(!a.isError)
 		#expect(e.runner.calls.last?.argv == ["scp"] + opts + ["/tmp/src", "cryo-L1:/Volumes/My Shared Files/src"])

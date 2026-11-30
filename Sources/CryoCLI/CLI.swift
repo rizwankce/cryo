@@ -66,6 +66,7 @@ public enum CryoCLI {
 		case "ls": return guarded(ctx, cmd, rest, ArgSpec(bools: ["json"]), lsCommand)
 		case "status": return guarded(ctx, cmd, rest, ArgSpec(bools: ["json"]), statusCommand)
 		case "ssh": return guarded(ctx, cmd, rest, ArgSpec(stopAtPositional: true), sshCommand)
+		case "forward": return guarded(ctx, cmd, rest, ArgSpec(values: ["remove"], bools: ["list"]), forwardCommand)
 		case "setup": return guarded(ctx, cmd, rest, ArgSpec(bools: ["yes"]), setupCommand)
 		case "logs": return guarded(ctx, cmd, logsArguments(rest), ArgSpec(values: ["lines"], bools: ["follow"]), logsCommand)
 		case "doctor", "bay":
@@ -128,7 +129,7 @@ public enum CryoCLI {
 	}
 
 	private static var leaseSpec: ArgSpec {
-		ArgSpec(values: ["folder", "cache", "name", "wait", "idle"], bools: ["json"])
+		ArgSpec(values: ["folder", "cache", "name", "wait", "idle", "forward"], bools: ["json"])
 	}
 
 	/// Parses arguments (handling help and usage errors) and maps thrown errors to messages.
@@ -185,6 +186,7 @@ enum Help {
 		  ls         list your leases
 		  status     bay, health, capsules, queue
 		  ssh        open a shell or run a command in a lease (or act as the ProxyCommand)
+		  forward    reach a local service from a lease (SSH reverse forwards)
 		  setup      add `Include ~/.cryo/ssh_config` to ~/.ssh/config
 		  doctor     check the bay host (macOS bay only)
 		  logs       bay logs (macOS bay only)
@@ -203,7 +205,7 @@ enum Help {
 	static let topics: [String: String] = [
 		"deck": DeckCommand.help,
 		"lease": """
-		usage: cryo lease [--folder PATH] [--cache NAME] [--name NAME] [--wait SECONDS] [--idle DURATION] [--json]
+		usage: cryo lease [--folder PATH] [--cache NAME] [--name NAME] [--wait SECONDS] [--idle DURATION] [--forward SPEC]... [--json]
 
 		  --folder PATH   folder on the bay's Mac to clone into the capsule
 		  --cache NAME    named cache to mount
@@ -212,9 +214,11 @@ enum Help {
 		                  configured; 0 fails at once)
 		  --idle DURATION idle timeout: 90s, 60m, 2h or bare minutes (default: the bay's, 60m
 		                  unless configured; max 24h)
+		  --forward SPEC  reverse-forward the guest's localhost:PORT to this machine: PORT, or
+		                  REMOTE_PORT:HOST:PORT (repeatable; see `cryo forward`)
 		  --json          print the lease as JSON
 
-		Prints `L81 ready: ssh cryo-L81`.
+		Prints `L81 ready: ssh cryo-L81`, with the forwards when there are any.
 
 		""",
 		"release": """
@@ -242,6 +246,19 @@ enum Help {
 		Without one, in a terminal: opens a shell in the lease.
 		Without one, stdin not a terminal: acts as ssh's ProxyCommand, piping stdin/stdout to the
 		capsule's sshd (the lease's ssh_config entry uses this).
+
+		""",
+		"forward": """
+		usage: cryo forward <id> [SPEC]... | cryo forward <id> --list | cryo forward <id> --remove SPEC
+
+		Adds reverse forwards to a lease, then holds them open with `ssh -N` until Ctrl-C:
+		  `8000`                 guest localhost:8000 reaches localhost:8000 on this machine
+		  `9000:db.local:5432`   guest localhost:9000 reaches db.local:5432 on this machine
+		Ports are 1-65535; a host has no spaces and no ':' (no IPv6 in v1). Forwards are stored in
+		~/.cryo/forwards/<id> and added to the lease's ssh_config block, so `ssh cryo-<id>`,
+		`cryo ssh` and the MCP tools get them while their connection runs.
+		  --list         print the stored forwards, one per line
+		  --remove SPEC  remove one stored forward
 
 		""",
 		"setup": """

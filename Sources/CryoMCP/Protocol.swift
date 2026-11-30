@@ -84,6 +84,12 @@ private func prop(_ type: String, _ description: String) -> JSONValue {
 	.object(["type": .string(type), "description": .string(description)])
 }
 
+private func arrayProp(_ description: String, of type: String = "string") -> JSONValue {
+	.object([
+		"type": .string("array"), "items": .object(["type": .string(type)]), "description": .string(description),
+	])
+}
+
 private func tool(_ name: String, _ description: String, _ props: [String: JSONValue], required: [String] = []) -> JSONValue {
 	.object([
 		"name": .string(name),
@@ -104,11 +110,15 @@ let toolDefinitions: [JSONValue] = [
 		"Lease a clean, isolated macOS VM (a capsule) from the team's bay. Returns the lease id to pass to the other tools. "
 			+ "The lease is kept alive while this server runs; it expires about 5 minutes after the server dies. "
 			+ "When every capsule is busy it waits up to \(MCPServer.defaultLeaseWaitS) s and then fails; call it again to keep waiting. "
-			+ "Work in \(leaseFolderPath). Release it with release_mac when done.",
+			+ "Work in \(leaseFolderPath). Release it with release_mac when done. "
+			+ "A forward makes a service on this machine reachable at localhost:<port> in the VM while a command runs.",
 		[
 			"folder": prop("string", "Folder on the bay's Mac to clone into the capsule; it appears at \(leaseFolderPath)."),
 			"cache": prop("string", "Named cache to mount (for example derived data or package caches)."),
 			"name": prop("string", "Label for the lease, shown in `cryo ls`."),
+			"forward": arrayProp(
+				"Reverse forwards, for example [\"8000\", \"9000:db.local:5432\"]: the VM's localhost:8000 and "
+					+ "localhost:9000 reach this machine's localhost:8000 and db.local:5432 while a command runs."),
 		]),
 	tool(
 		"run",
@@ -156,6 +166,7 @@ let serverInstructions = """
 	Cryo gives you clean macOS VMs for building and testing Apple-platform code. \
 	Call lease_mac, then run / copy_in / copy_out, then release_mac. \
 	Work in \(leaseFolderPath). \
+	A forward on a lease makes this machine's localhost reachable at localhost:<port> in the VM while a command runs. \
 	Reuse one booted Simulator and pass -parallel-testing-enabled NO to xcodebuild. \
 	Never leave work only in the VM: copy results out or push before release_mac. \
 	Release the lease when done.

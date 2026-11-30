@@ -345,6 +345,111 @@ private func apiError(_ body: () throws -> Void) -> (APIError, Int)? {
 	}
 }
 
+@Suite struct ForwardTests {
+	@Test func parsesShortAndFullSpecs() throws {
+		#expect(try Forward.parse("8000") == Forward(port: 8000, targetPort: 8000))
+		#expect(try Forward.parse("9000:db.local:5432") == Forward(port: 9000, host: "db.local", targetPort: 5432))
+		#expect(try Forward.parse("8000:localhost:8000").spec == "8000")
+	}
+
+	@Test func rendersSpecAndRemoteForward() {
+		let short = Forward(port: 8000, targetPort: 8000)
+		#expect(short.spec == "8000")
+		#expect(short.remoteForward == "RemoteForward 8000 localhost:8000")
+		let full = Forward(port: 9000, host: "db.local", targetPort: 5432)
+		#expect(full.spec == "9000:db.local:5432")
+		#expect(full.remoteForward == "RemoteForward 9000 db.local:5432")
+		#expect(Forward(port: 8000, targetPort: 9000).spec == "8000:localhost:9000")
+	}
+
+	@Test func rejectsBadSpecs() {
+		let bad = [
+			"", "0", "65536", "-1", "+1", "abc", "80 00", "8000:", "8000:localhost", "8000::80",
+			"8000:local host:80", "8000:db.local:5432:1", "::", "8000:localhost:0", "8000:[::1]:80",
+		]
+		for spec in bad {
+			#expect(throws: ForwardError.self) { try Forward.parse(spec) }
+		}
+	}
+}
+
+private func withTempHome<T>(_ body: (String) throws -> T) throws -> T {
+	var template = Array("/tmp/cryo-forwards-XXXXXX".utf8CString)
+	guard mkdtemp(&template) != nil else { throw FileError(description: "mkdtemp") }
+	let home = String(decoding: template.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
+	defer { try? FileManager.default.removeItem(atPath: home) }
+	return try body(home)
+}
+
+private func fakeLease(_ id: String) -> Lease {
+	Lease(
+		id: id, capsule: 0, state: "leased", createdAt: Date(), renewBy: Date(), expiresAt: Date(),
+		ssh: SSHInfo(user: "cryo", host: "cryo-\(id)", key: "k", config: "Host cryo-\(id)\n  User cryo"))
+}
+
+@Suite struct LeaseForwardStorageTests {
+	@Test func savesForwardsIntoTheBlockAndKeepsThemOnReSave() throws {
+		try withTempHome { home in
+			let local = LocalState(home: home)
+			let l = fakeLease("L1")
+			try local.saveLease(l)
+			let forwards = [try Forward.parse("8000"), try Forward.parse("9000:db.local:5432")]
+			try local.saveForwards(forwards, for: "L1")
+			#expect(local.forwards(of: "L1") == forwards)
+			#expect(fileMode(local.forwardsPath("L1")) == 0o600)
+			#expect(fileMode(local.forwardsDir) == 0o700)
+			let cfg = try #require(readTextFile(local.sshConfig))
+			#expect(cfg.contains("RemoteForward 8000 localhost:8000\n"))
+			#expect(cfg.contains("RemoteForward 9000 db.local:5432\n"))
+			#expect(cfg.contains("Host cryo-L1"))
+			// A later save (`cryo ssh` or MCP fetching the lease) must not drop them.
+			try local.saveLease(l)
+			let again = try #require(readTextFile(local.sshConfig))
+			#expect(again.components(separatedBy: "RemoteForward ").count == 3)
+			#expect(again.contains("RemoteForward 8000 localhost:8000\n"))
+		}
+	}
+
+	@Test func storedForwardsAreAppliedWhenTheLeaseIsSavedLater() throws {
+		try withTempHome { home in
+			let local = LocalState(home: home)
+			try local.saveForwards([try Forward.parse("8000")], for: "L1")
+			try local.saveLease(fakeLease("L1"))
+			let cfg = try #require(readTextFile(local.sshConfig))
+			#expect(cfg.contains("RemoteForward 8000 localhost:8000\n"))
+		}
+	}
+
+	@Test func removingAForwardRewritesTheBlockAndRemovingTheLeaseDeletesTheFile() throws {
+		try withTempHome { home in
+			let local = LocalState(home: home)
+			try local.saveLease(fakeLease("L1"))
+			let a = try Forward.parse("8000")
+			let b = try Forward.parse("9000:db.local:5432")
+			try local.saveForwards([a, b], for: "L1")
+			try local.saveForwards([b], for: "L1")
+			let cfg = try #require(readTextFile(local.sshConfig))
+			#expect(!cfg.contains("RemoteForward 8000"))
+			#expect(cfg.contains("RemoteForward 9000 db.local:5432\n"))
+			#expect(local.forwards(of: "L1") == [b])
+			local.removeLease("L1")
+			#expect(!pathExists(local.forwardsPath("L1")))
+			#expect(!(readTextFile(local.sshConfig) ?? "").contains("RemoteForward"))
+		}
+	}
+
+	@Test func emptyForwardsRemoveTheFileAndTheLines() throws {
+		try withTempHome { home in
+			let local = LocalState(home: home)
+			try local.saveLease(fakeLease("L1"))
+			try local.saveForwards([try Forward.parse("8000")], for: "L1")
+			try local.saveForwards([], for: "L1")
+			#expect(!pathExists(local.forwardsPath("L1")))
+			#expect(!(readTextFile(local.sshConfig) ?? "").contains("RemoteForward"))
+		}
+	}
+}
+
 @Suite struct HelperTests {
 	@Test func proxyCommandQuotesForTheShellAndSSH() {
 		#expect(sshProxyCommand(executable: "/opt/cryo/bin/cryo", leaseID: "L1") == "/opt/cryo/bin/cryo ssh L1")

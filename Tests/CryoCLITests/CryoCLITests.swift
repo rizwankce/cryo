@@ -514,6 +514,69 @@ func age(_ paths: String...) {
 	}
 }
 
+@Suite struct ForwardTests {
+	@Test func leaseWithForwardStoresAndPrints() throws {
+		let e = try Env()
+		#expect(e.run("lease", "--forward", "8000", "--forward", "9000:db.local:5432") == 0)
+		#expect(e.stdout == "L1 ready: ssh cryo-L1 (forward 8000, 9000:db.local:5432)\n")
+		let cfg = try #require(e.read(".cryo/ssh_config"))
+		#expect(cfg.contains("RemoteForward 8000 localhost:8000\n"))
+		#expect(cfg.contains("RemoteForward 9000 db.local:5432\n"))
+		#expect(e.read(".cryo/forwards/L1") == "8000\n9000:db.local:5432\n")
+		#expect(fileMode(e.path(".cryo/forwards/L1")) == 0o600)
+	}
+
+	@Test func badSpecReleasesTheLeaseAndExits2() throws {
+		let e = try Env()
+		#expect(e.run("lease", "--forward", "70000") == 2)
+		#expect(e.stderr.contains("cryo lease: forward '70000'"))
+		#expect(e.bay.releases == [.init(id: "L1", saveCache: false)])
+		#expect(e.bay.leases.isEmpty)
+		#expect(blockIDs(e.read(".cryo/ssh_config") ?? "").isEmpty)
+		#expect(!pathExists(e.path(".cryo/forwards/L1")))
+	}
+
+	@Test func forwardAddsListRemovesAndExecsSSH() throws {
+		let e = try Env()
+		_ = e.run("lease")
+		#expect(e.run("forward", "L1", "8000", "9000:db.local:5432") == 0)
+		#expect(e.execs.last == ["ssh", "-N", "-o", "ExitOnForwardFailure=yes", "-F", e.path(".cryo/ssh_config"), "cryo-L1"])
+		#expect(e.read(".cryo/forwards/L1") == "8000\n9000:db.local:5432\n")
+		e.stdout = ""
+		#expect(e.run("forward", "L1", "--list") == 0)
+		#expect(e.stdout == "8000\n9000:db.local:5432\n")
+		e.stdout = ""
+		#expect(e.run("forward", "L1", "--remove", "8000") == 0)
+		#expect(e.stdout == "removed forward 8000 from L1\n")
+		#expect(e.read(".cryo/forwards/L1") == "9000:db.local:5432\n")
+		#expect(!(e.read(".cryo/ssh_config") ?? "").contains("RemoteForward 8000"))
+	}
+
+	@Test func forwardFetchesLeaseWhenNotLocal() throws {
+		let e = try Env()
+		_ = e.run("lease")
+		LocalState(home: e.home).removeLease("L1")
+		#expect(e.run("forward", "L1", "8000") == 0)
+		#expect(pathExists(e.path(".cryo/keys/L1")))
+		#expect(e.execs.last?.last == "cryo-L1")
+	}
+
+	@Test func forwardWithNoSpecsAndNoneStoredIsAUsageError() throws {
+		let e = try Env()
+		_ = e.run("lease")
+		#expect(e.run("forward", "L1") == 2)
+		#expect(e.stderr.contains("has no forwards"))
+		#expect(e.execs.isEmpty)
+	}
+
+	@Test func forwardRemoveUnknownIsAUsageError() throws {
+		let e = try Env()
+		_ = e.run("lease", "--forward", "8000")
+		#expect(e.run("forward", "L1", "--remove", "9000") == 2)
+		#expect(e.stderr.contains("has no forward '9000'"))
+	}
+}
+
 @Suite struct LogsTests {
 	private func withLog(_ text: String, _ body: (Int32, Int) throws -> Void) throws {
 		var template = Array("/tmp/cryo-log-XXXXXX".utf8CString)

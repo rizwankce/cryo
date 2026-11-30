@@ -183,6 +183,32 @@ public func addingBlock(_ text: String, id: String, config: String) -> String {
 	return t + beginMarker(id) + "\n" + body + "\n" + endMarker(id) + "\n"
 }
 
+/// The config block without the `RemoteForward` lines cryo writes there.
+public func removingRemoteForwards(_ config: String) -> String {
+	lines(config).filter { !$0.trimmingSpaces().hasPrefix("RemoteForward ") }.joined(separator: "\n")
+}
+
+/// The config block with `forwards` as `RemoteForward` lines at its end.
+public func addingRemoteForwards(_ config: String, forwards: [Forward]) -> String {
+	guard !forwards.isEmpty else { return config }
+	var body = config
+	while body.hasSuffix("\n") { body.removeLast() }
+	return body + "\n" + forwards.map(\.remoteForward).joined(separator: "\n")
+}
+
+/// Replaces the `RemoteForward` lines inside `id`'s block with `forwards`, keeping the rest as is.
+/// Returns `text` unchanged when there is no block for `id`.
+public func applyingForwards(_ text: String, id: String, forwards: [Forward]) -> String {
+	let ls = lines(text)
+	guard let b = ls.firstIndex(of: beginMarker(id)), let e = ls[b...].firstIndex(of: endMarker(id)) else { return text }
+	var body = Array(ls[(b + 1)..<e])
+	body.removeAll { $0.trimmingSpaces().hasPrefix("RemoteForward ") }
+	body += forwards.map(\.remoteForward)
+	var out = ls
+	out.replaceSubrange((b + 1)..<e, with: body)
+	return out.joined(separator: "\n")
+}
+
 public func blockIDs(_ text: String) -> [String] {
 	let prefix = "# cryo lease "
 	return lines(text).compactMap { l in
@@ -231,10 +257,14 @@ public struct LocalState: Sendable {
 	/// one (saved before these existed, or by a caller that does not say) is the default local bay's.
 	public var leaseBaysDir: String { cryoDir + "/lease-bays" }
 	public func leaseBayPath(_ id: String) -> String { leaseBaysDir + "/" + id }
+	/// Reverse forwards for a lease, one normalised spec per line (`Forward.spec`).
+	public var forwardsDir: String { cryoDir + "/forwards" }
+	public func forwardsPath(_ id: String) -> String { forwardsDir + "/" + id }
 	/// The bay `CRYO_URL` names when it is unset (`CryoTarget.defaultURL`).
 	public var defaultBay: String { "unix://" + cryoDir + "/bay.sock" }
 
 	/// Writes the lease's key, pinned host key and ssh_config block, and notes `bay` it came from.
+	/// Stored forwards are re-applied to the block: a later save must not drop them.
 	public func saveLease(_ l: Lease, bay: CryoTarget? = nil) throws {
 		try makeDirs(cryoDir, mode: 0o700)
 		if let bay {
@@ -249,9 +279,35 @@ public struct LocalState: Sendable {
 			try makeDirs(knownHostsDir, mode: 0o700)
 			try writeAtomically(knownHostsPath(l.id), "\(l.ssh.host) \(hostKey)\n", mode: 0o600)
 		}
+		let config = addingRemoteForwards(removingRemoteForwards(l.ssh.config), forwards: forwards(of: l.id))
 		try withConfigLock {
 			let current = readTextFile(sshConfig) ?? ""
-			try writeAtomically(sshConfig, addingBlock(current, id: l.id, config: l.ssh.config), mode: 0o600)
+			try writeAtomically(sshConfig, addingBlock(current, id: l.id, config: config), mode: 0o600)
+		}
+	}
+
+	/// The forwards stored for `id`, in the order they were added. Lines that do not parse are ignored.
+	public func forwards(of id: String) -> [Forward] {
+		guard let text = readTextFile(forwardsPath(id)) else { return [] }
+		return lines(text).compactMap { line in
+			let t = line.trimmingSpaces()
+			return t.isEmpty ? nil : try? Forward.parse(t)
+		}
+	}
+
+	/// Writes `forwards` for `id` and re-applies them to its ssh_config block. An empty list removes
+	/// the file and the block's `RemoteForward` lines.
+	public func saveForwards(_ forwards: [Forward], for id: String) throws {
+		if forwards.isEmpty {
+			unlink(forwardsPath(id))
+		} else {
+			try makeDirs(forwardsDir, mode: 0o700)
+			try writeAtomically(forwardsPath(id), forwards.map(\.spec).joined(separator: "\n") + "\n", mode: 0o600)
+		}
+		try withConfigLock {
+			guard let current = readTextFile(sshConfig) else { return }
+			let next = applyingForwards(current, id: id, forwards: forwards)
+			if next != current { try writeAtomically(sshConfig, next, mode: 0o600) }
 		}
 	}
 
@@ -259,6 +315,7 @@ public struct LocalState: Sendable {
 		unlink(keyPath(id))
 		unlink(knownHostsPath(id))
 		unlink(leaseBayPath(id))
+		unlink(forwardsPath(id))
 		withConfigLock {
 			if let current = readTextFile(sshConfig) {
 				let next = removingBlock(current, id: id)
@@ -277,9 +334,12 @@ public struct LocalState: Sendable {
 		return try body()
 	}
 
-	/// Lease ids that have a key file, a known_hosts file, a bay record or a block locally.
+	/// Lease ids that have a key file, a known_hosts file, a bay record, a forwards file or a block locally.
 	public func localIDs() -> Set<String> {
-		var ids = Set((listDir(keysDir) + listDir(knownHostsDir) + listDir(leaseBaysDir)).filter { !$0.hasPrefix(".") && !$0.contains(".tmp.") })
+		var ids = Set(
+			(listDir(keysDir) + listDir(knownHostsDir) + listDir(leaseBaysDir) + listDir(forwardsDir)).filter {
+				!$0.hasPrefix(".") && !$0.contains(".tmp.")
+			})
 		if let c = readTextFile(sshConfig) { ids.formUnion(blockIDs(c)) }
 		return ids
 	}
@@ -298,7 +358,7 @@ public struct LocalState: Sendable {
 	public func forgetLeases(except live: Set<String>, on bay: CryoTarget, grace: Double = 10, now: Double = nowSeconds()) -> [String] {
 		var gone: [String] = []
 		for id in localIDs().subtracting(live).sorted() where self.bay(of: id) == bay.display {
-			let saved = [keyPath(id), knownHostsPath(id), leaseBayPath(id)].compactMap(modifiedAt).max()
+			let saved = [keyPath(id), knownHostsPath(id), leaseBayPath(id), forwardsPath(id)].compactMap(modifiedAt).max()
 			if let saved, now - saved < grace { continue }
 			removeLease(id)
 			gone.append(id)
