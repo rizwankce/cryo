@@ -76,6 +76,8 @@ cryo lease --folder ./app   # a clean VM with ./app shared in
 ```
 
 `cryo status` shows the bay, its capsules and the queue. `cryo ls` lists your leases.
+`cryo lease --forward 8000` (or `cryo forward L81 8000`) makes this Mac's `localhost:8000`
+reachable at `localhost:8000` in the VM while a connection runs ([cli.md](docs/spec/cli.md)).
 
 ## For coding agents
 

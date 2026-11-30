@@ -40,6 +40,15 @@ cryo release L81 [--save-cache]
 `cryo ls` lists leases, `cryo status` shows the bay and its queue. If `ssh cryo-L81` does not
 resolve, run `cryo setup` once, or pass `-F ~/.cryo/ssh_config`.
 
+## Reaching a local backend
+
+A service on this machine (a Docker stack on `localhost:8000`, say) can be reached inside the VM
+at the same `localhost:<port>`, over the lease's own SSH: pass `forward: ["8000"]` to `lease_mac`,
+or `cryo lease --forward 8000`, or add it later with `cryo forward L81 8000`. Use this for an e2e
+suite that calls `localhost:8000`; the backend keeps running here. A forward is up while a `run`
+(or ssh) connection runs; `cryo forward L81` holds it open until Ctrl-C. The spec is `PORT` or
+`REMOTE_PORT:HOST:PORT` (no IPv6 in v1).
+
 To give an agent the MCP tools: `claude mcp add cryo -- cryo mcp` (Claude Code), or an
 `mcpServers` entry with command `cryo` and args `["mcp"]`.
 

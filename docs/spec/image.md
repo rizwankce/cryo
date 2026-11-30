@@ -27,6 +27,12 @@ cryo image build [--xcode | --xcode-xip <path>] [--runtime iOS|none] [--run ./se
 
 Stop the bay before a build: its 2 VMs plus the build VM exceed Apple's limit.
 
+## SSH
+
+The guest runs OpenSSH's sshd with the default `AllowTcpForwarding yes`, so a lease can carry
+`ssh -R` reverse forwards ([cli.md](cli.md) "Reaching a local service"). `GatewayPorts` stays off:
+a forwarded port is bound on the guest's loopback only.
+
 ## Xcode source
 
 | Situation | What happens |
