@@ -69,7 +69,7 @@ runs `cryo bay install`.
 
 ```sh
 cryo doctor --fix           # sleep, automatic updates, Spotlight; the hints cover the rest
-cryo image build --xcode    # build a golden image with Xcode
+cryo image build --xcode    # build a golden image with Xcode (--run scripts/image-setup.sh adds Git LFS)
 cryo image use <digest>     # freeze both capsules from it; the bay comes up on it
 cryo setup                  # once: adds `Include ~/.cryo/ssh_config` to ~/.ssh/config
 cryo lease --folder ./app   # a clean VM with ./app shared in

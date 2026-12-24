@@ -46,6 +46,11 @@ To give an agent the MCP tools: `claude mcp add cryo -- cryo mcp` (Claude Code),
 ## Rules
 
 - Work in `/Volumes/My Shared Files`. That is the lease folder; other places may not persist.
+- Build on the VM's own disk, not in the lease folder: `xcodebuild -derivedDataPath ~/build/dd`,
+  `swift build --scratch-path ~/build/spm`. If a script picks its own derived data path inside the
+  repo, override it, or copy the repo to `~/build` and run it there. The lease folder is a virtiofs
+  share that can't take the symlinks in binary frameworks, so package resolution fails with
+  "couldn't be copied" or "does not contain a binary artifact". Copy the results you need back.
 - Boot one Simulator and reuse it. Pass `-parallel-testing-enabled NO` to `xcodebuild`, because
   parallel testing clones simulators and is slow and flaky in a VM.
 - Never leave work only in the VM. Copy results out or push your commits before you release;

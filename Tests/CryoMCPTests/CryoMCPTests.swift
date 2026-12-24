@@ -148,6 +148,7 @@ final class Env: @unchecked Sendable {
 			#expect(info["name"]?.stringValue == "cryo")
 			#expect(info["version"]?.stringValue == "9.9.9")
 			#expect(res["instructions"]?.stringValue?.contains("/Volumes/My Shared Files") == true)
+			#expect(res["instructions"]?.stringValue?.contains("-derivedDataPath ~/build/dd") == true)
 		}
 	}
 
@@ -231,7 +232,7 @@ final class Env: @unchecked Sendable {
 		let e = try Env()
 		let r = try e.call("lease_mac", ["name": .string("job"), "cache": .string("app"), "folder": .string("repo")])
 		#expect(!r.isError)
-		#expect(r.text == "L1 ready. Run commands with run(lease: \"L1\", …). Work in /Volumes/My Shared Files.")
+		#expect(r.text == "L1 ready. Run commands with run(lease: \"L1\", …). Work in /Volumes/My Shared Files; build into ~/build.")
 		#expect(r.structured["lease"]?.stringValue == "L1")
 		#expect(r.structured["host"]?.stringValue == "cryo-L1")
 		#expect(r.structured["ssh_config_path"]?.stringValue == e.path(".cryo/ssh_config"))

@@ -98,13 +98,17 @@ private func tool(_ name: String, _ description: String, _ props: [String: JSONV
 
 let leaseFolderPath = "/Volumes/My Shared Files"
 
+/// Build output goes on the capsule's own disk: AppleVirtIOFS fails with ELOOP when attributes are
+/// copied onto a symlink, so SwiftPM can't unpack binary frameworks into the lease folder.
+let buildFolderPath = "~/build"
+
 let toolDefinitions: [JSONValue] = [
 	tool(
 		"lease_mac",
 		"Lease a clean, isolated macOS VM (a capsule) from the team's bay. Returns the lease id to pass to the other tools. "
 			+ "The lease is kept alive while this server runs; it expires about 5 minutes after the server dies. "
 			+ "When every capsule is busy it waits up to \(MCPServer.defaultLeaseWaitS) s and then fails; call it again to keep waiting. "
-			+ "Work in \(leaseFolderPath). Release it with release_mac when done.",
+			+ "Work in \(leaseFolderPath), but build into \(buildFolderPath). Release it with release_mac when done.",
 		[
 			"folder": prop("string", "Folder on the bay's Mac to clone into the capsule; it appears at \(leaseFolderPath)."),
 			"cache": prop("string", "Named cache to mount (for example derived data or package caches)."),
@@ -155,7 +159,9 @@ let toolDefinitions: [JSONValue] = [
 let serverInstructions = """
 	Cryo gives you clean macOS VMs for building and testing Apple-platform code. \
 	Call lease_mac, then run / copy_in / copy_out, then release_mac. \
-	Work in \(leaseFolderPath). \
+	Work in \(leaseFolderPath), but put derived data and Swift packages in \(buildFolderPath) on the VM's own disk \
+	(xcodebuild -derivedDataPath ~/build/dd, swift build --scratch-path ~/build/spm): \
+	binary frameworks can't be unpacked into the shared folder. \
 	Reuse one booted Simulator and pass -parallel-testing-enabled NO to xcodebuild. \
 	Never leave work only in the VM: copy results out or push before release_mac. \
 	Release the lease when done.
