@@ -40,6 +40,8 @@ public actor DeckEngine: BayService {
 		var status: Status?
 		/// Set when the bay said `no_capacity` against its last status; cleared by the next poll.
 		var full = false
+		/// Leases made through the deck, so a poll can tell its status predates one.
+		var leasesMade = 0
 		var thawed: Int { status?.capsules.filter { $0.state == "thawed" }.count ?? 0 }
 	}
 
@@ -108,6 +110,7 @@ public actor DeckEngine: BayService {
 	/// the next success brings it back.
 	public func pollOnce() async {
 		let targets = bays.map { ($0.entry.name, $0.client) }
+		let leasesBefore = bays.map(\.leasesMade)
 		let timeout = settings.statusTimeout
 		let results = await withTaskGroup(of: (String, Result<Status, Error>).self) { group in
 			for (name, client) in targets {
@@ -120,16 +123,21 @@ public actor DeckEngine: BayService {
 			for await r in group { all.append(r) }
 			return all
 		}
-		for (name, result) in results { apply(name, result) }
+		for (name, result) in results {
+			// A lease made meanwhile is newer than this status, which may still show its capsule thawed.
+			let stale = bays.indices.contains { bays[$0].entry.name == name && bays[$0].leasesMade != leasesBefore[$0] }
+			apply(name, result, stale: stale)
+		}
 	}
 
-	private func apply(_ name: String, _ result: Result<Status, Error>) {
+	private func apply(_ name: String, _ result: Result<Status, Error>, stale: Bool) {
 		guard let i = bays.firstIndex(where: { $0.entry.name == name }) else { return }
 		switch result {
 		case .success(let s):
 			if !bays[i].online { event("bay \(name) online") }
 			bays[i].online = true
 			bays[i].failures = 0
+			if stale, bays[i].status != nil { return }
 			bays[i].status = s
 			bays[i].full = false
 		case .failure(let e):
@@ -191,6 +199,7 @@ public actor DeckEngine: BayService {
 					}
 					let id = "D\(counter.next())"
 					mappings[id] = Mapping(bay: name, leaseID: lease.id)
+					bays[i].leasesMade += 1
 					rr = (i + 1) % bays.count
 					if let j = bays[i].status?.capsules.firstIndex(where: { $0.state == "thawed" }) {
 						bays[i].status?.capsules[j].state = "leased"
