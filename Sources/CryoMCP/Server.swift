@@ -285,7 +285,7 @@ public final class MCPServer: @unchecked Sendable {
 			throw error
 		}
 		track(lease)
-		let text = "\(lease.id) ready. Run commands with run(lease: \"\(lease.id)\", …). Work in \(leaseFolderPath)."
+		let text = "\(lease.id) ready. Run commands with run(lease: \"\(lease.id)\", …). Work in \(leaseFolderPath); build into \(buildFolderPath)."
 		return ToolOutput(
 			text: text,
 			structured: [

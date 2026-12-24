@@ -21,11 +21,13 @@ cryo image build [--xcode | --xcode-xip <path>] [--runtime iOS|none] [--run ./se
    Xcode; `none` skips it), which needs no Apple ID. `--print-scripts` prints the guest
    scripts without building.
 4. `--run ./setup.sh`: the user's own script, run in the guest as `cryo` before the image is sealed.
+   `scripts/image-setup.sh` adds Git LFS, which `xcodebuild` needs for Swift packages that use it.
 5. Shut down, hash the base disk (SHA-256, ~1 min), write `images/<digest>/` with `image.json`
    (digest, tag, macOS and Xcode versions, vCPU/RAM). Sets `image` in config.toml only if none is
    set. About 15 minutes with Xcode.
 
-Stop the bay before a build: its 2 VMs plus the build VM exceed Apple's limit.
+Stop the bay before a build: its 2 VMs plus the build VM exceed Apple's limit. Keep the screen
+unlocked during `use`: while it is locked, the verify restore fails with "permission denied".
 
 ## Xcode source
 

@@ -87,4 +87,5 @@ onto the same devices; new freezes have none.
 | Settings | Auto-login, no sleep, no automatic updates, Spotlight off |
 | Freeze rule | Never freeze with a Simulator or other Metal-heavy app running |
 | Lease folder | `/Volumes/My Shared Files` (macOS automount, nothing to configure) |
+| Build output | `~/build`, on the capsule's own disk. The lease folder is AppleVirtIOFS, which fails with ELOOP when attributes are copied onto a symlink, so SwiftPM can't unpack binary frameworks there |
 | Cache disk | `/Volumes/Cache` |
