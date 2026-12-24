@@ -86,6 +86,7 @@ onto the same devices; new freezes have none.
 | Bay access | The bay's own key for `cryo` (`images/<digest>/id_ed25519`); readiness, clock set and rekey all run over SSH. No guest daemon |
 | Settings | Auto-login, no sleep, no automatic updates, Spotlight off |
 | Freeze rule | Never freeze with a Simulator or other Metal-heavy app running |
+| Simulator runtimes | Each freeze of an Xcode image drops the duplicate runtime records Xcode makes on a new machine (`simctl runtime delete --unusable`). Left in, CoreSimulator deletes them about 9 minutes into a lease and unmounts the runtime under a booted Simulator |
 | Lease folder | `/Volumes/My Shared Files` (macOS automount, nothing to configure) |
 | Build output | `~/build`, on the capsule's own disk. The lease folder is AppleVirtIOFS, which fails with ELOOP when attributes are copied onto a symlink, so SwiftPM can't unpack binary frameworks there |
 | Cache disk | `/Volumes/Cache` |

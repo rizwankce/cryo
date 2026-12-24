@@ -221,6 +221,7 @@ enum Freeze {
 			}
 			out("settling \(Int(settle))s so login items finish before the snapshot...\n")
 			try await Task.sleep(for: .seconds(settle))
+			if warmUp != nil { try await SimulatorRuntimes.removeDuplicates(guest, out: out) }
 			// No `purge`: it barely shrank the state and made the first SSH after a thaw ~1 s instead of ~120 ms.
 			await guest.ssh("sync")
 			// A few logins so sshd/PAM/opendirectoryd pages are warm in the snapshot.
