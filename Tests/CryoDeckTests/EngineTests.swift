@@ -102,6 +102,21 @@ import Testing
 		}
 	}
 
+	@Test func aPollThatStartedBeforeALeaseDoesNotHideIt() async throws {
+		try await withManualDeck(bays: 1, capacity: 1) { fx, gates in
+			gates[0].holdStatus = true
+			let poll = Task { await fx.engine.pollOnce() }
+			#expect(await waitUntil { gates[0].statusHeld })
+			_ = try await fx.engineLease()
+			gates[0].holdStatus = false
+			await poll.value
+			#expect(await fx.engine.status().capsules.map(\.state) == ["leased"])
+			// The next poll is newer than the lease and counts again.
+			await fx.engine.pollOnce()
+			#expect(await fx.engine.status().capsules.map(\.state) == ["leased"])
+		}
+	}
+
 	@Test func aBayThatCannotBeReachedForALeaseIsSkippedLikeAFullOne() async throws {
 		try await withManualDeck(bays: 2, capacity: 1) { fx, gates in
 			gates[0].failCalls = true

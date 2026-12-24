@@ -80,6 +80,8 @@ final class BayGate: @unchecked Sendable {
 	private var _failConnect = false
 	private var _statusCalls = 0
 	private var _image: String?
+	private var _holdStatus = false
+	private var _statusHeld = false
 
 	/// `status` throws a transport error.
 	var failStatus: Bool {
@@ -101,6 +103,19 @@ final class BayGate: @unchecked Sendable {
 		get { m.withLock { _image } }
 		set { m.withLock { _image = newValue } }
 	}
+	/// `status` reads the bay, then returns only once this is false again.
+	var holdStatus: Bool {
+		get { m.withLock { _holdStatus } }
+		set { m.withLock { _holdStatus = newValue } }
+	}
+	/// A held `status` call has read the bay.
+	var statusHeld: Bool { m.withLock { _statusHeld } }
+	func waitWhileHeld() {
+		while holdStatus {
+			m.withLock { _statusHeld = true }
+			Thread.sleep(forTimeInterval: 0.002)
+		}
+	}
 	var statusCalls: Int { m.withLock { _statusCalls } }
 	func noteStatusCall() { m.withLock { _statusCalls += 1 } }
 }
@@ -116,6 +131,7 @@ struct GatedBayClient: BayClient {
 		if gate.failStatus { throw gateDown }
 		var s = try inner.status(timeout: timeout)
 		if let image = gate.image { s.bay.image = image }
+		gate.waitWhileHeld()
 		return s
 	}
 	func listLeases() throws -> [Lease] {
